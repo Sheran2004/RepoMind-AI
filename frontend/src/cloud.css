@@ -1,0 +1,8 @@
+.cloud-landing{min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#1c2b49 0%,#0d121b 65%);padding:26px}
+.cloud-card{width:min(100%,740px);padding:clamp(22px,5vw,48px);border:1px solid #29394f;background:#151f2e;border-radius:20px;box-shadow:0 24px 80px #0005;color:#e8f1fc}
+.cloud-brand{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:22px;font-weight:800}.cloud-brand strong{color:#8dbaff}.cloud-brand .version-tag{margin-left:auto}
+.cloud-card h1{font-size:clamp(30px,5vw,44px);line-height:1.12;letter-spacing:-.04em;margin:32px 0 14px}.cloud-card p{color:#aabbd1;line-height:1.65}
+.cloud-rules{display:grid;gap:10px;margin:26px 0}.cloud-rules>div{display:flex;gap:14px;align-items:flex-start;padding:15px;border:1px solid #2b3b50;background:#172639;border-radius:11px}.cloud-rules svg{color:#8ab7fa;flex:none}.cloud-rules strong,.cloud-rules small{display:block}.cloud-rules small{font-size:13px;line-height:1.55;color:#aabbd1;margin-top:5px}
+.cloud-card .primary-btn{width:100%;justify-content:center;padding:14px;margin:8px 0}.cloud-source{display:block;text-align:center;margin:12px 0 0;color:#99bdf6;font-size:14px}
+.cloud-global-error{position:sticky;top:0;z-index:1000;background:#4b3330;color:#ffe0b8;padding:12px;text-align:center}.cloud-banner{padding:14px 18px;border:1px solid #435574;border-radius:10px;background:#1a293e;color:#b5cae7;margin-bottom:20px;line-height:1.55;display:flex;gap:12px;align-items:center}.cloud-banner svg{flex:none}
+@media(max-width:650px){.cloud-brand .version-tag{margin-left:0}.cloud-card h1{margin-top:24px}.cloud-banner{align-items:flex-start}.top-actions .cloud-end{font-size:11px;padding:7px}}

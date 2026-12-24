@@ -1,0 +1,458 @@
+"""Single-worker, temporary public-repository demo. Never serves the local DB.
+No account persistence, ZIP uploads, remote inference, or source execution.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager, closing
+from dataclasses import dataclass, field
+from io import BytesIO
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import tempfile
+from time import monotonic
+from urllib.parse import urlsplit
+from zipfile import ZipFile, BadZipFile, LargeZipFile
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.concurrency import run_in_threadpool
+from app import store
+from app.api import architecture, code_search as search_api, impact, ml_risk as risk_api, repositories, security, technical_debt, workspace
+from app.api.rag_assistant import AskRequest
+from app.services import code_search, github, local_server, ml_risk, rag_assistant, research
+from app.services.scanner import scan_archive
+
+VERSION = "1.1.0"
+COOKIE = "repomind_guest"
+MAX_BODY = 16 * 1024
+MAX_ARCHIVE = 3 * 1024 * 1024
+MAX_EXPANDED = 6 * 1024 * 1024
+MAX_ENTRIES = 400
+MAX_SOURCE_BYTES = 2 * 1024 * 1024
+MAX_LINES = 25000
+MAX_REPOS = 2
+# app/cloud_main.py -> app -> backend -> repo
+DEMO = Path(__file__).resolve().parents[2] / "samples" / "RepoMind-Integration-Demo.zip"
+
+
+@dataclass(frozen=True)
+class Settings:
+    origin: str
+    secure_cookie: bool = True
+    ttl: int = 1800
+    max_sessions: int = 8
+    max_active: int = 6
+    max_session_active: int = 4
+
+    @classmethod
+    def from_env(cls):
+        origin = os.environ.get("REPOMIND_PUBLIC_ORIGIN") or os.environ.get("RENDER_EXTERNAL_URL", "")
+        u = urlsplit(origin)
+        if not u.hostname or u.username or u.password or u.query or u.fragment or u.path not in ("", "/"):
+            raise RuntimeError("Set REPOMIND_PUBLIC_ORIGIN to the exact public HTTPS origin.")
+        dev = os.environ.get("REPOMIND_CLOUD_DEV") == "1"
+        if dev:
+            if origin.rstrip("/") != "http://127.0.0.1:8003":
+                raise RuntimeError("Cloud preview only permits http://127.0.0.1:8003.")
+        elif u.scheme != "https":
+            raise RuntimeError("Public demo requires an HTTPS origin.")
+        return cls(origin.rstrip("/"), secure_cookie=not dev)
+
+
+@dataclass
+class Window:
+    start: float = field(default_factory=monotonic)
+    count: int = 0
+
+    def take(self, limit, interval):
+        t = monotonic()
+        if t - self.start >= interval:
+            self.start, self.count = t, 0
+        if self.count >= limit:
+            return False
+        self.count += 1
+        return True
+
+
+@dataclass
+class Guest:
+    path: Path
+    expires: float
+    active: int = 0
+    writing: bool = False
+    requests: Window = field(default_factory=Window)
+    writes: Window = field(default_factory=Window)
+
+
+class Pool:
+    """Memory-only bearer-session registry; paths come only from server randomness."""
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.root = Path(tempfile.mkdtemp(prefix="repomind-cloud-"))
+        self.sessions: dict[str, Guest] = {}
+        self.active = 0
+        self.heavy = 0
+        self.creations = Window()
+        self.imports = Window()
+
+    def cleanup(self):
+        for token, guest in list(self.sessions.items()):
+            if guest.expires <= monotonic() and not guest.active:
+                self.drop(token)
+
+    def drop(self, token):
+        guest = self.sessions.get(token)
+        if guest is not None:
+            shutil.rmtree(guest.path.parent, ignore_errors=False)
+            self.sessions.pop(token, None)
+
+    def resolve(self, token):
+        if not token or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            return None
+        result = self.sessions.get(token)
+        return result if result is not None and result.expires > monotonic() else None
+
+    def create(self):
+        self.cleanup()
+        if len(self.sessions) >= self.cfg.max_sessions or not self.creations.take(12, 60):
+            raise HTTPException(429, "Demo is busy. Please retry later.")
+        token = secrets.token_urlsafe(32)
+        folder = self.root / secrets.token_hex(20)
+        folder.mkdir(mode=0o700)
+        guest = Guest(folder / "workspace.db", monotonic() + self.cfg.ttl)
+        scope = store.SCOPED_DB.set(guest.path)
+        try:
+            store.initialize()
+            code_search.initialize()
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        finally:
+            store.SCOPED_DB.reset(scope)
+        self.sessions[token] = guest
+        return token, guest
+
+    def close(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.sessions.clear()
+
+
+def cookie(response, token, cfg, seconds):
+    # Strict same-origin cookie, no JS access, never exposed in JSON or URL.
+    response.set_cookie(COOKIE, token, max_age=max(1, int(seconds)), secure=cfg.secure_cookie,
+                        httponly=True, samesite="strict", path="/")
+
+
+def session_info(guest, cfg):
+    return {"mode": "temporary_public_demo", "version": VERSION,
+            "expires_in_seconds": max(0, int(guest.expires - monotonic())),
+            "max_repositories": MAX_REPOS, "max_archive_bytes": MAX_ARCHIVE,
+            "account_persistence": False, "generation_available": False}
+
+
+class Guard:
+    """ASGI-level origin, session, concurrency and actual streaming-body bounds.
+    Set the database context before any repository handler runs (including worker threads).
+    """
+    def __init__(self, app, pool: Pool):
+        self.app, self.pool = app, pool
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        req = Request(scope)
+        path, method = req.url.path, req.method
+        cfg = self.pool.cfg
+
+        async def wrapped_send(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers += [(b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
+                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")]
+                if path.startswith("/api/") or path == "/":
+                    headers = [(k, v) for k, v in headers if k.lower() != b"cache-control"]
+                    headers.append((b"cache-control", b"no-store"))
+                if cfg.secure_cookie:
+                    headers.append((b"strict-transport-security", b"max-age=31536000"))
+                message["headers"] = headers
+            await send(message)
+
+        async def fail(status, detail):
+            await JSONResponse({"detail": detail}, status_code=status)(scope, receive, wrapped_send)
+
+        if method not in {"GET", "HEAD", "POST", "DELETE"}:
+            return await fail(405, "Method not allowed.")
+        if method in {"POST", "DELETE"} and req.headers.get("origin") != cfg.origin:
+            return await fail(403, "Same-origin request required.")
+        if req.headers.get("sec-fetch-site") == "cross-site" and path.startswith("/api/"):
+            return await fail(403, "Cross-site API requests blocked.")
+
+        public = path in {"/", "/api/health", "/api/cloud/session"} or path.startswith("/assets/")
+        guest = None if public else self.pool.resolve(req.cookies.get(COOKIE))
+        if not public and not path.startswith("/api/"):
+            return await fail(404, "Not found.")
+        if not public and guest is None:
+            return await fail(401, "Temporary workspace expired. Start a new workspace.")
+        # Bound concurrent API work before reading bodies; no indefinite queue.
+        api = path.startswith("/api/") and path != "/api/health"
+        heavy = bool(re.search(r"/(?:architecture|technical-debt|security|workspace-report|impact|ml-risk/predict|search-index|github|demo)$", path))
+        writing = method in {"POST", "DELETE"}
+        if api:
+            if self.pool.active >= cfg.max_active or (heavy and self.pool.heavy >= 1):
+                return await fail(429, "Demo is busy. Retry in a moment.")
+            if guest is not None:
+                if guest.active >= cfg.max_session_active or (writing and guest.writing):
+                    return await fail(429, "Workspace is busy. Retry in a moment.")
+                if not guest.requests.take(120, 60) or (writing and not guest.writes.take(16, 60)):
+                    return await fail(429, "Workspace request limit reached. Retry later.")
+            self.pool.active += 1
+            if heavy: self.pool.heavy += 1
+            if guest is not None:
+                guest.active += 1
+                if writing: guest.writing = True
+        context = store.SCOPED_DB.set(guest.path) if guest is not None else None
+        try:
+            if writing:
+                length = req.headers.get("content-length")
+                try:
+                    if length is not None and not 0 <= int(length) <= MAX_BODY:
+                        return await fail(413, "Request exceeds 16 KiB.")
+                except ValueError:
+                    return await fail(400, "Invalid Content-Length.")
+                data = bytearray()
+                try:
+                    async with asyncio.timeout(8):
+                        while True:
+                            msg = await receive()
+                            if msg["type"] == "http.disconnect": return
+                            if msg["type"] != "http.request": continue
+                            chunk = msg.get("body", b"")
+                            if len(chunk) + len(data) > MAX_BODY:
+                                return await fail(413, "Request exceeds 16 KiB.")
+                            data.extend(chunk)
+                            if not msg.get("more_body", False): break
+                except TimeoutError:
+                    return await fail(408, "Request body timed out.")
+                if data and req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+                    return await fail(415, "Only JSON request bodies are accepted.")
+                sent = False
+                async def replay():
+                    nonlocal sent
+                    if not sent:
+                        sent = True
+                        return {"type":"http.request", "body": bytes(data), "more_body":False}
+                    return await receive()
+                return await self.app(scope, replay, wrapped_send)
+            return await self.app(scope, receive, wrapped_send)
+        finally:
+            if context is not None: store.SCOPED_DB.reset(context)
+            if api:
+                self.pool.active -= 1
+                if heavy: self.pool.heavy -= 1
+                if guest is not None:
+                    guest.active -= 1
+                    if writing: guest.writing = False
+
+
+def fetch_public(url, transport=None):
+    """Strict GitHub archive host; no redirects, no credentials, bounded time and bytes."""
+    owner, repo = github.parse_github_url(url)
+    endpoint = f"https://codeload.github.com/{owner}/{repo}/zip/HEAD"
+    start = monotonic()
+    try:
+        with httpx.Client(timeout=httpx.Timeout(8.0, connect=5.0), follow_redirects=False,
+                          transport=transport, trust_env=False,
+                          headers={"User-Agent":"RepoMind-AI-Cloud/1.1", "Accept":"application/zip"}) as client:
+            with client.stream("GET", endpoint) as resp:
+                if resp.status_code != 200:
+                    raise ValueError("Public GitHub archive unavailable or rate limited.")
+                data = bytearray()
+                for chunk in resp.iter_bytes(16384):
+                    if monotonic() - start > 20:
+                        raise ValueError("GitHub download timed out.")
+                    if len(data) + len(chunk) > MAX_ARCHIVE:
+                        raise ValueError("Repository archive exceeds the 3 MiB cloud limit.")
+                    data.extend(chunk)
+        return bytes(data), f"{owner}/{repo}", f"https://github.com/{owner}/{repo}"
+    except httpx.HTTPError as exc:
+        raise ValueError("Could not download the public GitHub archive.") from exc
+
+
+def cloud_scan(data, strip_root=False):
+    if len(data) > MAX_ARCHIVE:
+        raise ValueError("Repository archive exceeds the 3 MiB cloud limit.")
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_ENTRIES or sum(x.file_size for x in entries) > MAX_EXPANDED:
+                raise ValueError("Repository exceeds the cloud archive entry or expanded-size limit.")
+    except (BadZipFile, LargeZipFile) as exc:
+        raise ValueError("Not a valid repository archive.") from exc
+    result = scan_archive(data, strip_root=strip_root)
+    if sum(f["size_bytes"] for f in result["files"]) > MAX_SOURCE_BYTES or result["line_count"] > MAX_LINES:
+        raise ValueError("Repository exceeds the cloud indexed-source or line limit.")
+    if not result["files"]:
+        raise ValueError("Repository contains no supported source files.")
+    # Static scanning cannot establish that a repository contains no secrets.
+    return result
+
+
+def create_app(settings: Settings | None = None):
+    cfg = settings or Settings.from_env()
+    pool = Pool(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async def reap():
+            while True:
+                await asyncio.sleep(20)
+                pool.cleanup()
+        task = asyncio.create_task(reap())
+        try:
+            yield
+        finally:
+            task.cancel()
+            try: await task
+            except asyncio.CancelledError: pass
+            pool.close()
+
+    app = FastAPI(title="RepoMind AI Cloud Demo", version=VERSION, docs_url=None, redoc_url=None,
+                  openapi_url=None, lifespan=lifespan)
+    app.add_middleware(Guard, pool=pool)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[urlsplit(cfg.origin).hostname])
+    app.state.pool = pool
+
+    # Only allowlist read-only analysis and repository-local deletion; never register
+    # existing upload, refresh, generation, model-probe or observed-outcome endpoints.
+    for r in repositories.router.routes:
+        if (r.path == "/api/repositories" and "GET" in r.methods) or (r.path in {
+            "/api/repositories/{repo_id}", "/api/repositories/{repo_id}/files",
+            "/api/repositories/{repo_id}/files/{file_id}", "/api/repositories/{repo_id}/dependencies"}):
+            app.router.routes.append(r)
+    for router in (architecture.router, impact.router, technical_debt.router, security.router,
+                   risk_api.router, workspace.router):
+        app.include_router(router)
+
+    @app.get("/api/health")
+    def health():
+        return {"status":"ok", "service":"RepoMind AI Cloud Demo", "version":VERSION}
+
+    @app.get("/api/cloud/session")
+    async def get_session(request: Request):
+        guest = pool.resolve(request.cookies.get(COOKIE))
+        if not guest: raise HTTPException(401, "Start a temporary workspace.")
+        return session_info(guest, cfg)
+
+    @app.post("/api/cloud/session", status_code=201)
+    async def start_session(request: Request, response: Response):
+        token = request.cookies.get(COOKIE)
+        guest = pool.resolve(token)
+        if guest is None:
+            # Small local DB setup; runs synchronously so capacity accounting is atomic.
+            token, guest = pool.create()
+        cookie(response, token, cfg, guest.expires - monotonic())
+        return session_info(guest, cfg)
+
+    @app.delete("/api/cloud/session", status_code=204)
+    async def close_session(request: Request):
+        token = request.cookies.get(COOKIE)
+        guest = pool.sessions.get(token) if token else None
+        if guest and guest.active:
+            raise HTTPException(409, "Wait for the current operation to finish.")
+        if guest: pool.drop(token)
+        response = Response(status_code=204)
+        response.delete_cookie(COOKIE, path="/", secure=cfg.secure_cookie, httponly=True, samesite="strict")
+        return response
+
+    @app.get("/api/system/status")
+    def status():
+        with closing(store.connect()) as db:
+            total = db.execute("SELECT COUNT(*) FROM repositories").fetchone()[0]
+        try: ml_risk.load_model(); model = True
+        except ml_risk.RiskError: model = False
+        try: research.load_report(); report = True
+        except research.ResearchError: report = False
+        return {"version":VERSION,"mode":"temporary_public_demo","database":"ready","repositories":total,
+                "indexed_repositories":total,"frontend_built":local_server.frontend_ready(),
+                "ml_model_ready":model,"synthetic_report_current":report,"ollama":"disabled",
+                "public_hosting_supported":True}
+
+    def ensure_capacity():
+        if len(store.list_repositories()) >= MAX_REPOS:
+            raise HTTPException(409, "Two repositories per temporary workspace. Delete one first.")
+
+    @app.post("/api/repositories/github", status_code=201)
+    async def import_github(body: repositories.GitHubImport):
+        # Rate limit on event loop (globally across sessions). Rejected attempts count too.
+        if not pool.imports.take(6, 60):
+            raise HTTPException(429, "Cloud GitHub import limit reached. Try again in a minute.")
+        def import_work():
+            ensure_capacity()
+            try:
+                raw, name, url = fetch_public(body.url)
+                result = cloud_scan(raw, strip_root=True)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            return store.save_scan(name, result, "github", url)
+        return await run_in_threadpool(import_work)
+
+    @app.post("/api/cloud/demo", status_code=201)
+    def load_demo():
+        ensure_capacity()
+        if not DEMO.is_file(): raise HTTPException(503, "Demo archive unavailable.")
+        result = cloud_scan(DEMO.read_bytes())
+        return store.save_scan("RepoMind-Integration-Demo", result, "zip")
+
+    @app.get("/api/repositories/{repo_id}/search-index")
+    def index_status(repo_id: int):
+        return search_api.run(code_search.status, repo_id)
+
+    @app.post("/api/repositories/{repo_id}/search-index")
+    def build_index(repo_id: int, body: search_api.BuildRequest):
+        if body.with_embeddings: raise HTTPException(403, "Cloud demo supports lexical search only.")
+        return search_api.run(code_search.build, repo_id, False)
+
+    @app.post("/api/repositories/{repo_id}/search")
+    def search(repo_id: int, body: search_api.SearchRequest):
+        if body.mode != "lexical": raise HTTPException(403, "Cloud demo supports lexical search only.")
+        return search_api.run(code_search.search, repo_id, body.query, "lexical", body.limit, body.language, body.path_prefix)
+
+    @app.get("/api/search/embedding-status")
+    def embeddings():
+        return {"available":False,"model":"all-minilm","message":"Semantic embeddings are disabled in the free hosted demo."}
+
+    @app.get("/api/assistant/status")
+    def provider():
+        return {"available":False,"models":[{"name":name,"installed":False} for name in rag_assistant.MODELS],
+                "message":"Generation is disabled. Evidence-only lexical retrieval is available."}
+
+    @app.post("/api/repositories/{repo_id}/assistant/ask")
+    def ask(repo_id: int, body: AskRequest):
+        if not body.evidence_only or body.retrieval_mode != "lexical":
+            raise HTTPException(403, "Cloud demo only allows evidence-only lexical retrieval.")
+        return search_api.run(rag_assistant.ask, repo_id, body.question, "lexical", body.model, body.source_count,
+                              True, body.language, body.path_prefix)
+
+    @app.get("/api/research/synthetic")
+    def synthetic():
+        try: return research.load_report()
+        except research.ResearchError as exc: raise HTTPException(exc.status, exc.message) from None
+
+    @app.get("/", include_in_schema=False)
+    @app.head("/", include_in_schema=False)
+    def index():
+        return local_server.root_document()
+
+    @app.get("/assets/{path:path}", include_in_schema=False)
+    @app.head("/assets/{path:path}", include_in_schema=False)
+    def assets(path: str):
+        return local_server.asset_file(path)
+
+    return app

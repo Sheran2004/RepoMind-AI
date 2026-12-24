@@ -1,5 +1,6 @@
 """SQLite repository store; compatible with Phase 1 SQLAlchemy-created tables."""
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import os
@@ -9,6 +10,8 @@ import sqlite3
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(os.environ.get("REPOMIND_DB_PATH", str(PROJECT_ROOT / "storage" / "repomind.db")))
 LEGACY_PATH = PROJECT_ROOT.parent / "storage" / "repomind.db"
+# Cloud requests set this explicitly. The local mode uses its original database.
+SCOPED_DB: ContextVar[Path | None] = ContextVar("repomind_scoped_db", default=None)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS repositories (
@@ -37,10 +40,12 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 def initialize():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    scoped = SCOPED_DB.get()
+    path = scoped if scoped is not None else DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Phase 1's parents[3] pointed OUTSIDE the project. Preserve its original
     # data by copying it once, never editing/deleting that legacy file.
-    if "REPOMIND_DB_PATH" not in os.environ and not DB_PATH.exists() and LEGACY_PATH.is_file():
+    if scoped is None and "REPOMIND_DB_PATH" not in os.environ and not DB_PATH.exists() and LEGACY_PATH.is_file():
         with closing(sqlite3.connect(f"{LEGACY_PATH.resolve().as_uri()}?mode=ro", uri=True)) as old:
             tables = {r[0] for r in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if {"repositories", "findings"} <= tables:
@@ -49,7 +54,12 @@ def initialize():
         db.executescript(SCHEMA)
 
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=20)
+    scoped = SCOPED_DB.get()
+    db = sqlite3.connect(scoped if scoped is not None else DB_PATH, timeout=20)
+    if scoped is not None:
+        # Bound growth per temporary cloud database (default page size 4096).
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        db.execute(f"PRAGMA max_page_count={24 * 1024 * 1024 // page_size}")
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db

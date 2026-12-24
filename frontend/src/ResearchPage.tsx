@@ -4,6 +4,7 @@ import {AlertTriangle,BarChart3,CalendarCheck,ClipboardCheck,Download,FileCode2,
 import './debt.css'
 import './ml-risk.css'
 import './research.css'
+import {CLOUD} from './cloudMode'
 
 type Repo={id:number;name:string;indexed:boolean;scanned_at?:string}
 type Graph={scanned_at:string;file_graph:{nodes:{id:string;path:string;language:string}[]}}
@@ -80,13 +81,13 @@ export default function ResearchPage({api,repos,initialRepoId}:{api:string;repos
   const [synthetic,setSynthetic]=useState<Synthetic|null>(null),[observed,setObserved]=useState<Observed|null>(null),[entries,setEntries]=useState<RecordEntry[]>([])
   const [chosen,setChosen]=useState<number|null>(initialRepoId),[active,setActive]=useState<string|null>(null),[revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[error,setError]=useState(''),[syntheticError,setSyntheticError]=useState(''),[observedError,setObservedError]=useState('')
   useEffect(()=>{const c=new AbortController();axios.get<Synthetic>(api+'/api/research/synthetic',{signal:c.signal,timeout:10000}).then(r=>{if(!c.signal.aborted){setSynthetic(r.data);setSyntheticError('')}}).catch(e=>{if(!c.signal.aborted){setSynthetic(null);setSyntheticError(errorText(e,'Synthetic report unavailable.'))}});return()=>c.abort()},[api,revision])
-  useEffect(()=>{const c=new AbortController();Promise.all([axios.get<Observed>(api+'/api/research/observed',{signal:c.signal,timeout:10000}),axios.get<RecordEntry[]>(api+'/api/research/observations',{signal:c.signal,timeout:10000})]).then(([o,r])=>{if(!c.signal.aborted){setObserved(o.data);setEntries(r.data);setObservedError('')}}).catch(e=>{if(!c.signal.aborted){setObserved(null);setObservedError(errorText(e,'Observation records unavailable.'))}});return()=>c.abort()},[api,revision])
+  useEffect(()=>{if(CLOUD)return;const c=new AbortController();Promise.all([axios.get<Observed>(api+'/api/research/observed',{signal:c.signal,timeout:10000}),axios.get<RecordEntry[]>(api+'/api/research/observations',{signal:c.signal,timeout:10000})]).then(([o,r])=>{if(!c.signal.aborted){setObserved(o.data);setEntries(r.data);setObservedError('')}}).catch(e=>{if(!c.signal.aborted){setObserved(null);setObservedError(errorText(e,'Observation records unavailable.'))}});return()=>c.abort()},[api,revision])
   const repo=repos.find(r=>r.indexed&&r.id===chosen)??repos.find(r=>r.indexed)
   function saved(message:string){setNotice(message);setActive(null);setError('');setRevision(n=>n+1)}
   async function remove(record:RecordEntry){if(!window.confirm('Permanently remove this research record? Export it first if needed.'))return;try{await axios.delete(api+'/api/research/observations/'+record.id,{timeout:10000});saved('Record removed.')}catch(e){setError(errorText(e,'Could not remove record.'))}}
   return <div className="ml-page debt-page research-page">
-    <section className="panel"><div className="debt-head"><div><h2>Research evaluation lab</h2><p>Compare methods on independent simulations and collect prospective change outcomes separately.</p></div><FlaskConical size={23}/></div>
-      <div className="research-tabs"><button className={tab==='synthetic'?'active':''} onClick={()=>setTab('synthetic')}><BarChart3 size={16}/>Synthetic experiment</button><button className={tab==='observed'?'active':''} onClick={()=>setTab('observed')}><ClipboardCheck size={16}/>Observed outcomes</button></div>
+    <section className="panel"><div className="debt-head"><div><h2>Research evaluation lab</h2><p>{CLOUD?'Compare methods on independent synthetic simulations. Real outcome collection is disabled online.':'Compare methods on independent simulations and collect prospective change outcomes separately.'}</p></div><FlaskConical size={23}/></div>
+      <div className="research-tabs"><button className={tab==='synthetic'?'active':''} onClick={()=>setTab('synthetic')}><BarChart3 size={16}/>Synthetic experiment</button>{!CLOUD&&<button className={tab==='observed'?'active':''} onClick={()=>setTab('observed')}><ClipboardCheck size={16}/>Observed outcomes</button>}</div>
     </section>
     {tab==='synthetic'?<section className="panel"><div className="debt-head"><div><h2>Independent synthetic holdout</h2><p>Frozen Phase 9 logistic regression + shallow decision-tree comparison.</p></div><div className="research-actions"><button className="secondary-btn" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/>Refresh</button><button className="secondary-btn" disabled={!synthetic} onClick={()=>download('phase10-synthetic-evaluation.json',synthetic)}><Download size={15}/>Export JSON</button></div></div>
       {syntheticError&&<div className="debt-error" role="alert">{syntheticError}</div>}
