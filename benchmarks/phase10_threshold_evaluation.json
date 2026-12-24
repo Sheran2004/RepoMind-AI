@@ -1,0 +1,483 @@
+{
+  "method": "research-v1",
+  "data_origin": "fresh_synthetic_graphs",
+  "model_fingerprint": "32f7b1fe1a03011354196f51304a6cfbb6afdcee5c6fc1320ab33529d82d09f6",
+  "scope": "Fresh graph groups from the same toy simulator. No real defects, CI outcomes or generalization claim.",
+  "protocol": {
+    "validation_seed": 100013,
+    "test_seed": 100039,
+    "graphs_per_split": 30,
+    "scenarios_per_graph": 15,
+    "phase9_model_frozen": true,
+    "tree_training_rows": 960,
+    "tree_training_groups": 64,
+    "tree_max_depth": 3,
+    "tree_min_leaf": 20,
+    "tree_leaf_smoothing": "Laplace (positive+1)/(n+2)",
+    "tree_training_source": "Original Phase 9 synthetic training groups, excluding original holdout."
+  },
+  "outside_training_range": {
+    "validation": 0,
+    "test": 0
+  },
+  "validation": {
+    "rows": 450,
+    "groups": 30,
+    "positive": 100,
+    "negative": 350
+  },
+  "test": {
+    "rows": 450,
+    "groups": 30,
+    "positive": 89,
+    "negative": 361
+  },
+  "selected_threshold": 0.15,
+  "validation_curve": [
+    {
+      "threshold": 0.05,
+      "accuracy": 0.413333,
+      "precision": 0.274725,
+      "recall": 1.0,
+      "specificity": 0.245714,
+      "balanced_accuracy": 0.622857,
+      "f1": 0.431034,
+      "f2": 0.65445,
+      "confusion": {
+        "tp": 100,
+        "fp": 264,
+        "tn": 86,
+        "fn": 0
+      }
+    },
+    {
+      "threshold": 0.1,
+      "accuracy": 0.595556,
+      "precision": 0.35461,
+      "recall": 1.0,
+      "specificity": 0.48,
+      "balanced_accuracy": 0.74,
+      "f1": 0.52356,
+      "f2": 0.733138,
+      "confusion": {
+        "tp": 100,
+        "fp": 182,
+        "tn": 168,
+        "fn": 0
+      }
+    },
+    {
+      "threshold": 0.15,
+      "accuracy": 0.702222,
+      "precision": 0.426087,
+      "recall": 0.98,
+      "specificity": 0.622857,
+      "balanced_accuracy": 0.801429,
+      "f1": 0.593939,
+      "f2": 0.777778,
+      "confusion": {
+        "tp": 98,
+        "fp": 132,
+        "tn": 218,
+        "fn": 2
+      }
+    },
+    {
+      "threshold": 0.2,
+      "accuracy": 0.737778,
+      "precision": 0.455,
+      "recall": 0.91,
+      "specificity": 0.688571,
+      "balanced_accuracy": 0.799286,
+      "f1": 0.606667,
+      "f2": 0.758333,
+      "confusion": {
+        "tp": 91,
+        "fp": 109,
+        "tn": 241,
+        "fn": 9
+      }
+    },
+    {
+      "threshold": 0.25,
+      "accuracy": 0.771111,
+      "precision": 0.491525,
+      "recall": 0.87,
+      "specificity": 0.742857,
+      "balanced_accuracy": 0.806429,
+      "f1": 0.628159,
+      "f2": 0.753899,
+      "confusion": {
+        "tp": 87,
+        "fp": 90,
+        "tn": 260,
+        "fn": 13
+      }
+    },
+    {
+      "threshold": 0.3,
+      "accuracy": 0.784444,
+      "precision": 0.509554,
+      "recall": 0.8,
+      "specificity": 0.78,
+      "balanced_accuracy": 0.79,
+      "f1": 0.622568,
+      "f2": 0.718133,
+      "confusion": {
+        "tp": 80,
+        "fp": 77,
+        "tn": 273,
+        "fn": 20
+      }
+    },
+    {
+      "threshold": 0.35,
+      "accuracy": 0.817778,
+      "precision": 0.569231,
+      "recall": 0.74,
+      "specificity": 0.84,
+      "balanced_accuracy": 0.79,
+      "f1": 0.643478,
+      "f2": 0.698113,
+      "confusion": {
+        "tp": 74,
+        "fp": 56,
+        "tn": 294,
+        "fn": 26
+      }
+    },
+    {
+      "threshold": 0.4,
+      "accuracy": 0.844444,
+      "precision": 0.633929,
+      "recall": 0.71,
+      "specificity": 0.882857,
+      "balanced_accuracy": 0.796429,
+      "f1": 0.669811,
+      "f2": 0.693359,
+      "confusion": {
+        "tp": 71,
+        "fp": 41,
+        "tn": 309,
+        "fn": 29
+      }
+    },
+    {
+      "threshold": 0.45,
+      "accuracy": 0.842222,
+      "precision": 0.652632,
+      "recall": 0.62,
+      "specificity": 0.905714,
+      "balanced_accuracy": 0.762857,
+      "f1": 0.635897,
+      "f2": 0.626263,
+      "confusion": {
+        "tp": 62,
+        "fp": 33,
+        "tn": 317,
+        "fn": 38
+      }
+    },
+    {
+      "threshold": 0.5,
+      "accuracy": 0.862222,
+      "precision": 0.779412,
+      "recall": 0.53,
+      "specificity": 0.957143,
+      "balanced_accuracy": 0.743571,
+      "f1": 0.630952,
+      "f2": 0.566239,
+      "confusion": {
+        "tp": 53,
+        "fp": 15,
+        "tn": 335,
+        "fn": 47
+      }
+    },
+    {
+      "threshold": 0.55,
+      "accuracy": 0.837778,
+      "precision": 0.745455,
+      "recall": 0.41,
+      "specificity": 0.96,
+      "balanced_accuracy": 0.685,
+      "f1": 0.529032,
+      "f2": 0.450549,
+      "confusion": {
+        "tp": 41,
+        "fp": 14,
+        "tn": 336,
+        "fn": 59
+      }
+    },
+    {
+      "threshold": 0.6,
+      "accuracy": 0.84,
+      "precision": 0.833333,
+      "recall": 0.35,
+      "specificity": 0.98,
+      "balanced_accuracy": 0.665,
+      "f1": 0.492958,
+      "f2": 0.395928,
+      "confusion": {
+        "tp": 35,
+        "fp": 7,
+        "tn": 343,
+        "fn": 65
+      }
+    },
+    {
+      "threshold": 0.65,
+      "accuracy": 0.82,
+      "precision": 0.851852,
+      "recall": 0.23,
+      "specificity": 0.988571,
+      "balanced_accuracy": 0.609286,
+      "f1": 0.362205,
+      "f2": 0.269321,
+      "confusion": {
+        "tp": 23,
+        "fp": 4,
+        "tn": 346,
+        "fn": 77
+      }
+    },
+    {
+      "threshold": 0.7,
+      "accuracy": 0.802222,
+      "precision": 0.866667,
+      "recall": 0.13,
+      "specificity": 0.994286,
+      "balanced_accuracy": 0.562143,
+      "f1": 0.226087,
+      "f2": 0.156627,
+      "confusion": {
+        "tp": 13,
+        "fp": 2,
+        "tn": 348,
+        "fn": 87
+      }
+    },
+    {
+      "threshold": 0.75,
+      "accuracy": 0.793333,
+      "precision": 0.888889,
+      "recall": 0.08,
+      "specificity": 0.997143,
+      "balanced_accuracy": 0.538571,
+      "f1": 0.146789,
+      "f2": 0.0978,
+      "confusion": {
+        "tp": 8,
+        "fp": 1,
+        "tn": 349,
+        "fn": 92
+      }
+    },
+    {
+      "threshold": 0.8,
+      "accuracy": 0.784444,
+      "precision": 0.8,
+      "recall": 0.04,
+      "specificity": 0.997143,
+      "balanced_accuracy": 0.518571,
+      "f1": 0.07619,
+      "f2": 0.049383,
+      "confusion": {
+        "tp": 4,
+        "fp": 1,
+        "tn": 349,
+        "fn": 96
+      }
+    },
+    {
+      "threshold": 0.85,
+      "accuracy": 0.78,
+      "precision": 1.0,
+      "recall": 0.01,
+      "specificity": 1.0,
+      "balanced_accuracy": 0.505,
+      "f1": 0.019802,
+      "f2": 0.012469,
+      "confusion": {
+        "tp": 1,
+        "fp": 0,
+        "tn": 350,
+        "fn": 99
+      }
+    },
+    {
+      "threshold": 0.9,
+      "accuracy": 0.777778,
+      "precision": 0,
+      "recall": 0.0,
+      "specificity": 1.0,
+      "balanced_accuracy": 0.5,
+      "f1": 0,
+      "f2": 0,
+      "confusion": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 350,
+        "fn": 100
+      }
+    },
+    {
+      "threshold": 0.95,
+      "accuracy": 0.777778,
+      "precision": 0,
+      "recall": 0.0,
+      "specificity": 1.0,
+      "balanced_accuracy": 0.5,
+      "f1": 0,
+      "f2": 0,
+      "confusion": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 350,
+        "fn": 100
+      }
+    }
+  ],
+  "test_methods": {
+    "fixed_model": {
+      "threshold": 0.5,
+      "accuracy": 0.864444,
+      "precision": 0.868421,
+      "recall": 0.370787,
+      "specificity": 0.98615,
+      "balanced_accuracy": 0.678468,
+      "f1": 0.519685,
+      "f2": 0.418782,
+      "confusion": {
+        "tp": 33,
+        "fp": 5,
+        "tn": 356,
+        "fn": 56
+      },
+      "roc_auc": 0.903094,
+      "brier": 0.098933
+    },
+    "tuned_model": {
+      "threshold": 0.15,
+      "accuracy": 0.695556,
+      "precision": 0.388889,
+      "recall": 0.94382,
+      "specificity": 0.634349,
+      "balanced_accuracy": 0.789085,
+      "f1": 0.55082,
+      "f2": 0.734266,
+      "confusion": {
+        "tp": 84,
+        "fp": 132,
+        "tn": 229,
+        "fn": 5
+      },
+      "roc_auc": 0.903094,
+      "brier": 0.098933
+    },
+    "heuristic": {
+      "threshold": 50,
+      "accuracy": 0.673333,
+      "precision": 0.353535,
+      "recall": 0.786517,
+      "specificity": 0.645429,
+      "balanced_accuracy": 0.715973,
+      "f1": 0.487805,
+      "f2": 0.631769,
+      "confusion": {
+        "tp": 70,
+        "fp": 128,
+        "tn": 233,
+        "fn": 19
+      }
+    },
+    "always_negative": {
+      "threshold": null,
+      "accuracy": 0.802222,
+      "precision": 0,
+      "recall": 0.0,
+      "specificity": 1.0,
+      "balanced_accuracy": 0.5,
+      "f1": 0,
+      "f2": 0,
+      "confusion": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 361,
+        "fn": 89
+      }
+    },
+    "tree": {
+      "threshold": 0.2,
+      "accuracy": 0.651111,
+      "precision": 0.358333,
+      "recall": 0.966292,
+      "specificity": 0.573407,
+      "balanced_accuracy": 0.76985,
+      "f1": 0.522796,
+      "f2": 0.721477,
+      "confusion": {
+        "tp": 86,
+        "fp": 154,
+        "tn": 207,
+        "fn": 3
+      },
+      "roc_auc": 0.888932,
+      "brier": 0.101577
+    }
+  },
+  "selection": "Maximize validation F2 on a fixed 0.05\u20130.95 grid; ties prefer precision then higher threshold. Test is not used to select thresholds.",
+  "tree": {
+    "feature": "direct_count",
+    "cut": 1.5,
+    "left": {
+      "feature": "reach_share",
+      "cut": 0.07415,
+      "left": {
+        "feature": "direct_count",
+        "cut": 0.5,
+        "left": {
+          "leaf": 0.0038022813688212928,
+          "rows": 261
+        },
+        "right": {
+          "leaf": 0.10344827586206896,
+          "rows": 27
+        }
+      },
+      "right": {
+        "feature": "documentation",
+        "cut": 0.5,
+        "left": {
+          "leaf": 0.23837209302325582,
+          "rows": 170
+        },
+        "right": {
+          "leaf": 0.018518518518518517,
+          "rows": 52
+        }
+      }
+    },
+    "right": {
+      "feature": "documentation",
+      "cut": 0.5,
+      "left": {
+        "feature": "implementation",
+        "cut": 0.5,
+        "left": {
+          "leaf": 0.5560344827586207,
+          "rows": 230
+        },
+        "right": {
+          "leaf": 0.31666666666666665,
+          "rows": 118
+        }
+      },
+      "right": {
+        "leaf": 0.009615384615384616,
+        "rows": 102
+      }
+    }
+  }
+}

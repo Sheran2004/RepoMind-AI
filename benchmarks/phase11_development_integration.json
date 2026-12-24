@@ -1,0 +1,125 @@
+{
+  "scope": "Synthetic functional integration checks; not security certification, real failure prediction or generated answer quality.",
+  "base_url": "http://127.0.0.1:8002",
+  "checks": [
+    {
+      "name": "release_health",
+      "passed": true,
+      "detail": {
+        "status": "ok",
+        "service": "RepoMind AI",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "name": "local_system",
+      "passed": true,
+      "detail": {
+        "database": "ready",
+        "ml_model_ready": true,
+        "synthetic_report_current": true
+      }
+    },
+    {
+      "name": "zip_source_index",
+      "passed": true,
+      "detail": 6
+    },
+    {
+      "name": "architecture",
+      "passed": true,
+      "detail": {
+        "nodes": 7,
+        "edges": 4,
+        "references": 4,
+        "cycle_groups": 0,
+        "cyclic_nodes": 0,
+        "isolated_nodes": 1,
+        "weak_components": 3,
+        "average_out_degree": 0.571,
+        "density": 0.095238
+      }
+    },
+    {
+      "name": "impact_reverse_reach",
+      "passed": true,
+      "detail": {
+        "indexed_nodes": 7,
+        "changed_count": 1,
+        "affected_count": 3,
+        "direct_count": 1,
+        "transitive_count": 2,
+        "full_reachable_count": 3,
+        "full_direct_count": 1,
+        "beyond_depth_count": 0,
+        "max_reached_depth": 2,
+        "out_of_reach_count": 3,
+        "reach_share": 0.5,
+        "test_recommendation_count": 1
+      }
+    },
+    {
+      "name": "ml_feature_consistency",
+      "passed": true,
+      "detail": {
+        "changed_count": 1,
+        "direct_count": 1,
+        "reachable_count": 3,
+        "reach_share": 0.5,
+        "max_depth": 2,
+        "has_cycle": 0,
+        "implementation": 0,
+        "interface": 1,
+        "deletion": 0,
+        "documentation": 0
+      }
+    },
+    {
+      "name": "debt_report",
+      "passed": true,
+      "detail": 1
+    },
+    {
+      "name": "security_inventory",
+      "passed": true,
+      "detail": 1
+    },
+    {
+      "name": "lexical_index",
+      "passed": true,
+      "detail": 7
+    },
+    {
+      "name": "lexical_retrieval",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "assistant_evidence_only",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "research_benchmark",
+      "passed": true,
+      "detail": {
+        "threshold": 0.15,
+        "scope": "Fresh graph groups from the same toy simulator. No real defects, CI outcomes or generalization claim."
+      }
+    },
+    {
+      "name": "observed_registry",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "combined_report",
+      "passed": true,
+      "detail": null
+    }
+  ],
+  "temporary_repository_id": 1,
+  "cleanup": "deleted",
+  "elapsed_seconds": 0.087,
+  "all_passed": true
+}

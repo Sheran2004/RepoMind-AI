@@ -1,0 +1,72 @@
+{
+  "target": "at_least_one_simulated_dependent_break",
+  "data_origin": "synthetic_graph_simulation",
+  "training": {
+    "seed": 29017,
+    "graphs": 80,
+    "scenarios": 1200,
+    "train_rows": 960,
+    "test_rows": 240,
+    "train_groups": 64,
+    "test_groups": 16,
+    "train_positive": 207,
+    "test_positive": 50,
+    "epochs": 450,
+    "learning_rate": 0.14,
+    "l2": 0.035,
+    "split": "80/20 by synthetic graph; standardization fit on training set only"
+  },
+  "evaluation": {
+    "model": {
+      "accuracy": 0.825,
+      "precision": 0.666667,
+      "recall": 0.32,
+      "f1": 0.432432,
+      "confusion": {
+        "tp": 16,
+        "fp": 8,
+        "tn": 182,
+        "fn": 34
+      },
+      "roc_auc": 0.869,
+      "brier": 0.117602
+    },
+    "majority": {
+      "accuracy": 0.791667,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0,
+      "confusion": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 190,
+        "fn": 50
+      }
+    },
+    "heuristic_50": {
+      "accuracy": 0.675,
+      "precision": 0.362745,
+      "recall": 0.74,
+      "f1": 0.486842,
+      "confusion": {
+        "tp": 37,
+        "fp": 65,
+        "tn": 125,
+        "fn": 13
+      }
+    },
+    "scope": "Synthetic held-out graphs only. Not real defect or failure accuracy."
+  },
+  "feature_order": [
+    "changed_count",
+    "direct_count",
+    "reachable_count",
+    "reach_share",
+    "max_depth",
+    "has_cycle",
+    "implementation",
+    "interface",
+    "deletion",
+    "documentation"
+  ]
+}
