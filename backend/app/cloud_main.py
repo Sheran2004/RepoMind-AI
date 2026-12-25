@@ -20,6 +20,8 @@ from zipfile import ZipFile, BadZipFile, LargeZipFile
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 from app import store
@@ -27,8 +29,9 @@ from app.api import architecture, code_search as search_api, impact, ml_risk as 
 from app.api.rag_assistant import AskRequest
 from app.services import code_search, github, local_server, ml_risk, rag_assistant, research
 from app.services.scanner import scan_archive
+from app.services import cloud_ai
 
-VERSION = "1.1.0"
+VERSION = "1.2.1"
 COOKIE = "repomind_guest"
 MAX_BODY = 16 * 1024
 MAX_ARCHIVE = 3 * 1024 * 1024
@@ -88,6 +91,9 @@ class Guest:
     writing: bool = False
     requests: Window = field(default_factory=Window)
     writes: Window = field(default_factory=Window)
+    ai_token: str | None = field(default=None, repr=False)
+    ai_uid: str | None = field(default=None, repr=False)
+    logins: Window = field(default_factory=Window)
 
 
 class Pool:
@@ -100,6 +106,7 @@ class Pool:
         self.heavy = 0
         self.creations = Window()
         self.imports = Window()
+        self.logins = Window()
 
     def cleanup(self):
         for token, guest in list(self.sessions.items()):
@@ -307,6 +314,7 @@ def cloud_scan(data, strip_root=False):
 def create_app(settings: Settings | None = None):
     cfg = settings or Settings.from_env()
     pool = Pool(cfg)
+    ai = cloud_ai.Config.from_env()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -328,6 +336,75 @@ def create_app(settings: Settings | None = None):
     app.add_middleware(Guard, pool=pool)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[urlsplit(cfg.origin).hostname])
     app.state.pool = pool
+
+    @app.exception_handler(RequestValidationError)
+    async def safe_validation(request, exc):
+        if request.url.path.startswith("/api/cloud/ai/"):
+            return JSONResponse({"detail":"Invalid AI request."}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    def ai_guest(request):
+        guest = pool.resolve(request.cookies.get(COOKIE))
+        if not guest:
+            raise HTTPException(401, "Temporary workspace expired.")
+        return guest
+
+    def require_ai():
+        if ai is None:
+            raise HTTPException(403, "Invited AI beta is not enabled.")
+        return ai
+
+    @app.get("/api/cloud/ai/status")
+    async def ai_status(request: Request):
+        guest = ai_guest(request)
+        return {"enabled": ai is not None, "signed_in": bool(ai and guest.ai_token),
+                "questions": cloud_ai.QUESTIONS, "model": ai.model if ai else None,
+                "global_daily_limit": ai.global_day if ai else None,
+                "user_daily_limit": ai.user_day if ai else None, "minimum_seconds_between_calls": 60,
+                "daily_reset_at": cloud_ai.next_reset()}
+
+    @app.post("/api/cloud/ai/login")
+    async def ai_login(request: Request, body: cloud_ai.Login):
+        settings = require_ai()
+        guest = ai_guest(request)
+        if not body.eligible:
+            raise HTTPException(403, "Eligibility confirmation is required.")
+        if not pool.logins.take(5, 60) or not guest.logins.take(3, 60):
+            raise HTTPException(429, "Sign-in limit reached. Retry in a minute.")
+        guest.ai_token = guest.ai_uid = None
+        token, uid = await run_in_threadpool(cloud_ai.login, settings, body.email, body.password)
+        guest.ai_token, guest.ai_uid = token, uid
+        return {"signed_in": True}
+
+    @app.post("/api/cloud/ai/logout")
+    async def ai_logout(request: Request):
+        guest = ai_guest(request)
+        guest.ai_token = guest.ai_uid = None
+        return {"signed_in": False}
+
+    @app.post("/api/cloud/ai/ask/{repo_id}")
+    async def ai_ask(request: Request, repo_id: int, body: cloud_ai.Ask):
+        settings = require_ai()
+        guest = ai_guest(request)
+        if not guest.ai_token or not guest.ai_uid:
+            raise HTTPException(403, "Sign in to an approved account.")
+        if not body.eligible or not body.consent:
+            raise HTTPException(403, "Eligibility and consent are required.")
+        # Invalid/revoked identity clears the beta login. Transient upstream
+        # verification failures preserve the login but still deny generation.
+        token, account = guest.ai_token, guest.ai_uid
+        try:
+            uid = await run_in_threadpool(cloud_ai.identity, settings, token)
+        except HTTPException as exc:
+            if exc.status_code == 403 and guest.ai_token == token:
+                guest.ai_token = guest.ai_uid = None
+            raise
+        if guest.ai_token != token or guest.ai_uid != account:
+            raise HTTPException(403, "Account changed. Sign in again.")
+        if uid != account:
+            guest.ai_token = guest.ai_uid = None
+            raise HTTPException(403, "Account changed. Sign in again.")
+        return await run_in_threadpool(search_api.run, cloud_ai.answer, settings, uid, repo_id, body)
 
     # Only allowlist read-only analysis and repository-local deletion; never register
     # existing upload, refresh, generation, model-probe or observed-outcome endpoints.

@@ -1,0 +1,25 @@
+/* Scoped beta layout: the general RAG input styles must not stretch checkboxes. */
+.rag-page .cloud-ai-panel .cloud-ai-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 16px 0;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.rag-page .cloud-ai-panel .cloud-ai-check input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 2px 0 0;
+  accent-color: #67a7ff;
+  cursor: pointer;
+}
+.cloud-ai-panel .cloud-ai-check span { min-width: 0; overflow-wrap: anywhere; }
+.rag-page .cloud-ai-panel .cloud-ai-login { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rag-page .cloud-ai-panel .cloud-ai-question { grid-template-columns: minmax(0, 1fr); }
+.cloud-ai-panel .rag-note a { color: #a8ceff; text-decoration: underline; }
+@media (max-width: 700px) {
+  .rag-page .cloud-ai-panel .cloud-ai-login { grid-template-columns: minmax(0, 1fr); }
+}

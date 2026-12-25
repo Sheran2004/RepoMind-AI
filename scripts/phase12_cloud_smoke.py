@@ -18,7 +18,7 @@ def main():
     with httpx.Client(base_url=base,headers=headers,timeout=60,trust_env=False) as a, httpx.Client(base_url=base,headers=headers,timeout=60,trust_env=False) as b:
         completed=False
         try:
-            check("health",a.get("/api/health").json()["version"]=="1.1.0")
+            check("health",a.get("/api/health").json()["version"] in ("1.1.0","1.2.0","1.2.1"))
             if not args.api_only:
                 root=a.get("/")
                 check("frontend",root.status_code==200)

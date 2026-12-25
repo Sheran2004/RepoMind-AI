@@ -46,13 +46,13 @@ export default function CloudGate(){
   if(session)return <>{error&&<div className="cloud-global-error" role="alert">{error}</div>}<App onEndSession={()=>void end()} endingSession={busy}/></>
   return <div className="cloud-landing">
     <section className="cloud-card">
-      <div className="cloud-brand"><span className="brand-mark"><BrainCircuit size={26}/></span><span>RepoMind <strong>AI</strong></span><span className="version-tag">v1.1 · CLOUD DEMO</span></div>
+      <div className="cloud-brand"><span className="brand-mark"><BrainCircuit size={26}/></span><span>RepoMind <strong>AI</strong></span><span className="version-tag">v1.2.1 · CLOUD DEMO</span></div>
       <h1>Understand your codebase in the browser.</h1>
       <p>Explore dependency graphs, change impact, technical debt, static security signals and source evidence. No software installation required.</p>
       <div className="cloud-rules">
         <div><GitBranch size={21}/><span><strong>Public repositories only</strong><small>Use a small public GitHub repository you have permission to analyze, or our built-in sample. Never import secrets or confidential code.</small></span></div>
         <div><Timer size={21}/><span><strong>Temporary workspace</strong><small>Two repositories, 30-minute session. Data is removed on expiry or server restart. Exports can be downloaded first.</small></span></div>
-        <div><ShieldCheck size={21}/><span><strong>Read-only analysis</strong><small>Source is not executed. Lexical search and evidence-only questions are supported. Generative AI, embeddings and ZIP uploads are not available online.</small></span></div>
+        <div><ShieldCheck size={21}/><span><strong>Read-only analysis</strong><small>Source is not executed. Lexical search and evidence-only questions are supported. An optional invited Gemini beta uses only the synthetic sample. Embeddings and ZIP uploads are not available online.</small></span></div>
       </div>
       {error&&<div className="alert" role="alert">{error}</div>}
       <button className="primary-btn" disabled={checking||busy} onClick={()=>void start()}>{checking?'Checking workspace…':busy?'Creating workspace…':'Start temporary workspace'}<ArrowRight size={19}/></button>
