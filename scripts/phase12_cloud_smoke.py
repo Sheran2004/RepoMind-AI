@@ -21,7 +21,7 @@ def main():
         completed=False
         try:
             version=a.get("/api/health").json()["version"]
-            check("health",version in ("1.1.0","1.2.0","1.2.1","1.3.0"))
+            check("health",version in ("1.1.0","1.2.0","1.2.1","1.3.0","1.4.0"))
             if not args.api_only:
                 root=a.get("/")
                 check("frontend",root.status_code==200)
@@ -48,7 +48,7 @@ def main():
             check("semantic_blocked",a.post(path+"/search",json={"query":"service","mode":"hybrid"}).status_code==403)
             check("research",a.get("/api/research/synthetic").status_code==200)
             check("observed_registry_blocked",a.get("/api/research/observed").status_code==404)
-            if version=="1.3.0":
+            if version in ("1.3.0","1.4.0"):
                 zip_headers={**headers,"Content-Type":"application/zip","X-RepoMind-Archive-Name":"synthetic-smoke.zip","X-RepoMind-Public-Source":"1"}
                 archive=BytesIO()
                 with ZipFile(archive,"w") as z:
@@ -62,6 +62,12 @@ def main():
                 check("zip_snapshot_export",snapshot.status_code==200 and snapshot.headers.get("content-type")=="application/zip" and snapshot.content.startswith(b"PK"))
                 check("zip_snapshot_isolation",b.get(zip_path+"/snapshot.zip").status_code==404)
                 check("zip_snapshot_restore",b.post("/api/repositories/upload",content=snapshot.content,headers=zip_headers).status_code==201)
+            if version=="1.4.0":
+                chunks=a.get(path+"/browser-chunks")
+                check("browser_chunks",chunks.status_code==200 and 0<len(chunks.json()["chunks"])<=256)
+                check("browser_chunk_isolation",b.get(zip_path+"/browser-chunks").status_code==404)
+                check("account_status",a.get("/api/cloud/account/status").status_code==200)
+                check("account_unauthenticated_denied",a.get("/api/cloud/account/copies").status_code==403)
             check("end_a",a.delete("/api/cloud/session").status_code==204)
             check("expired_access_denied",a.get(path).status_code==401)
             completed=True

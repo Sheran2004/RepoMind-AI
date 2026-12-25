@@ -6,3 +6,5 @@
 .cloud-card .primary-btn{width:100%;justify-content:center;padding:14px;margin:8px 0}.cloud-source{display:block;text-align:center;margin:12px 0 0;color:#99bdf6;font-size:14px}
 .cloud-global-error{position:sticky;top:0;z-index:1000;background:#4b3330;color:#ffe0b8;padding:12px;text-align:center}.cloud-banner{padding:14px 18px;border:1px solid #435574;border-radius:10px;background:#1a293e;color:#b5cae7;margin-bottom:20px;line-height:1.55;display:flex;gap:12px;align-items:center}.cloud-banner svg{flex:none}
 @media(max-width:650px){.cloud-brand .version-tag{margin-left:0}.cloud-card h1{margin-top:24px}.cloud-banner{align-items:flex-start}.top-actions .cloud-end{font-size:11px;padding:7px}}
+
+.cloud-account-form{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0}.cloud-account-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:180px}.cloud-account-form input,.cloud-account-form select{width:100%;padding:10px 12px;background:var(--surface, #101827);color:inherit;border:1px solid var(--border,#334155);border-radius:8px}.cloud-account-form .management-buttons{margin-left:0}

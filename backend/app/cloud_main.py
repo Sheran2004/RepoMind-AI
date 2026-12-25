@@ -29,9 +29,11 @@ from app.api import architecture, code_search as search_api, impact, ml_risk as 
 from app.api.rag_assistant import AskRequest
 from app.services import code_search, github, local_server, ml_risk, rag_assistant, research
 from app.services.scanner import scan_archive
-from app.services import cloud_ai
+from app.services import cloud_ai, cloud_accounts
+from uuid import UUID
+import json
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 COOKIE = "repomind_guest"
 MAX_BODY = 16 * 1024
 MAX_ARCHIVE = 3 * 1024 * 1024
@@ -94,6 +96,8 @@ class Guest:
     ai_token: str | None = field(default=None, repr=False)
     ai_uid: str | None = field(default=None, repr=False)
     logins: Window = field(default_factory=Window)
+    account_token: str | None = field(default=None, repr=False)
+    account_uid: str | None = field(default=None, repr=False)
 
 
 class Pool:
@@ -160,7 +164,7 @@ def session_info(guest, cfg):
     return {"mode": "temporary_public_demo", "version": VERSION,
             "expires_in_seconds": max(0, int(guest.expires - monotonic())),
             "max_repositories": MAX_REPOS, "max_archive_bytes": MAX_ARCHIVE,
-            "account_persistence": False, "generation_available": False, "zip_upload_available": True}
+            "account_persistence": cloud_accounts.Config.from_env() is not None, "generation_available": False, "zip_upload_available": True}
 
 
 class Guard:
@@ -182,7 +186,7 @@ class Guard:
                 headers = list(message.get("headers", []))
                 headers += [(b"x-content-type-options", b"nosniff"),
                             (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
-                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")]
+                            (b"content-security-policy", b"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://huggingface.co https://*.hf.co https://*.huggingface.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")]
                 if path.startswith("/api/") or path == "/":
                     headers = [(k, v) for k, v in headers if k.lower() != b"cache-control"]
                     headers.append((b"cache-control", b"no-store"))
@@ -209,7 +213,7 @@ class Guard:
             return await fail(401, "Temporary workspace expired. Start a new workspace.")
         # Bound concurrent API work before reading bodies; no indefinite queue.
         api = path.startswith("/api/") and path != "/api/health"
-        heavy = bool(re.search(r"/(?:architecture|technical-debt|security|workspace-report|impact|ml-risk/predict|search-index|github|demo|upload|replace|refresh|snapshot\.zip)$", path))
+        heavy = bool(re.search(r"/(?:architecture|technical-debt|security|workspace-report|impact|ml-risk/predict|search-index|github|demo|upload|replace|refresh|snapshot\.zip|browser-chunks)$", path) or re.fullmatch(r"/api/cloud/account/(?:save|restore)/[^/]+",path))
         zip_upload = method == "POST" and bool(re.fullmatch(r"/api/repositories/(?:upload|[^/]+/replace)", path))
         max_body = MAX_ARCHIVE if zip_upload else MAX_BODY
         body_limit_message = "ZIP exceeds the 3 MiB cloud limit." if zip_upload else "Request exceeds 16 KiB."
@@ -325,6 +329,7 @@ def create_app(settings: Settings | None = None):
     cfg = settings or Settings.from_env()
     pool = Pool(cfg)
     ai = cloud_ai.Config.from_env()
+    accounts = cloud_accounts.Config.from_env()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -349,8 +354,8 @@ def create_app(settings: Settings | None = None):
 
     @app.exception_handler(RequestValidationError)
     async def safe_validation(request, exc):
-        if request.url.path.startswith("/api/cloud/ai/"):
-            return JSONResponse({"detail":"Invalid AI request."}, status_code=422)
+        if request.url.path.startswith(("/api/cloud/ai/", "/api/cloud/account/")):
+            return JSONResponse({"detail":"Invalid private request."}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     def ai_guest(request):
@@ -510,8 +515,7 @@ def create_app(settings: Settings | None = None):
         except (ValueError, BadZipFile, RuntimeError, NotImplementedError, OSError):
             raise HTTPException(400, "Invalid ZIP or archive exceeds cloud safety limits.") from None
 
-    @app.get("/api/repositories/{repo_id}/snapshot.zip")
-    def export_snapshot(repo_id: int):
+    def snapshot_bytes(repo_id: int):
         # Portable indexed snapshot only. Never exports the workspace DB, tokens,
         # original excluded files, provider credentials, or research metadata.
         with closing(store.connect()) as db:
@@ -528,8 +532,112 @@ def create_app(settings: Settings | None = None):
         payload = out.getvalue()
         if len(payload) > MAX_ARCHIVE:
             raise HTTPException(413, "Indexed snapshot exceeds the portable ZIP limit.")
-        return Response(payload, media_type="application/zip",
+        return payload
+
+    @app.get("/api/repositories/{repo_id}/snapshot.zip")
+    def export_snapshot(repo_id: int):
+        return Response(snapshot_bytes(repo_id), media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="repomind-indexed-snapshot.zip"'})
+
+    def account_config():
+        if accounts is None:
+            raise HTTPException(403, "Cloud account storage is not enabled.")
+        return accounts
+
+    async def account_identity(request):
+        conf = account_config()
+        guest = ai_guest(request)
+        token, uid = guest.account_token, guest.account_uid
+        if not token or not uid:
+            raise HTTPException(403, "Sign in to your storage account first.")
+        try:
+            verified = await run_in_threadpool(cloud_accounts.identity, conf, token)
+        except HTTPException as exc:
+            if exc.status_code == 403 and guest.account_token == token:
+                guest.account_token = guest.account_uid = None
+            raise
+        if verified != uid or guest.account_token != token or guest.account_uid != uid:
+            raise HTTPException(403, "Account changed. Sign in again.")
+        return conf, uid
+
+    @app.get("/api/cloud/account/status")
+    async def account_status(request: Request):
+        guest = ai_guest(request)
+        return {"enabled":accounts is not None,"signup_enabled":bool(accounts and accounts.signup),
+                "signed_in":bool(accounts and guest.account_token),"max_copies":2,"max_archive_bytes":MAX_ARCHIVE}
+
+    @app.post("/api/cloud/account/login")
+    async def account_login(request: Request, body: cloud_accounts.Credentials):
+        conf = account_config()
+        guest = ai_guest(request)
+        if not pool.logins.take(5,60) or not guest.logins.take(3,60):
+            raise HTTPException(429,"Sign-in limit reached. Retry in a minute.")
+        # Switching account in an existing workspace could expose another person's restored data.
+        if guest.account_uid or len(store.list_repositories()):
+            raise HTTPException(409,"Start a fresh empty workspace before signing in to a storage account.")
+        token, uid = await run_in_threadpool(cloud_accounts.login,conf,body.email,body.password)
+        guest.account_token, guest.account_uid = token, uid
+        return {"signed_in":True}
+
+    @app.post("/api/cloud/account/signup")
+    async def account_signup(request: Request, body: cloud_accounts.Credentials):
+        conf=account_config()
+        guest=ai_guest(request)
+        if not pool.logins.take(5,60) or not guest.logins.take(3,60):
+            raise HTTPException(429,"Registration limit reached. Retry in a minute.")
+        return await run_in_threadpool(cloud_accounts.signup,conf,body,cfg.origin)
+
+    @app.get("/api/cloud/account/copies")
+    async def account_list(request: Request):
+        conf,uid=await account_identity(request)
+        result=await run_in_threadpool(cloud_accounts.rpc,conf,uid,'list')
+        return {"copies":result.get("copies",[])}
+
+    @app.post("/api/cloud/account/save/{repo_id}",status_code=201)
+    async def account_save(request:Request,repo_id:int,body:cloud_accounts.Save):
+        if not body.public_source:
+            raise HTTPException(403,"Confirm permission for persistent public-source storage.")
+        conf,uid=await account_identity(request)
+        def work():
+            repo=store.get_repository(repo_id)
+            if repo is None: raise HTTPException(404,"Repository not found.")
+            return cloud_accounts.save(conf,uid,repo['name'],snapshot_bytes(repo_id))
+        return await run_in_threadpool(work)
+
+    @app.post("/api/cloud/account/restore/{saved_id}",status_code=201)
+    async def account_restore(request:Request,saved_id:UUID,body:cloud_accounts.Save):
+        if not body.public_source:
+            raise HTTPException(403,"Confirm public-source restore.")
+        if not pool.imports.take(6,60): raise HTTPException(429,"Cloud import limit reached.")
+        conf,uid=await account_identity(request)
+        def work():
+            ensure_capacity()
+            name,raw=cloud_accounts.retrieve(conf,uid,saved_id)
+            return store.save_scan(name,scan_public_zip(raw),"zip")
+        return await run_in_threadpool(work)
+
+    @app.delete("/api/cloud/account/copies/{saved_id}",status_code=204)
+    async def account_delete(request:Request,saved_id:UUID):
+        conf,uid=await account_identity(request)
+        await run_in_threadpool(cloud_accounts.rpc,conf,uid,'delete',p_id=str(saved_id))
+        return Response(status_code=204)
+
+    @app.get("/api/repositories/{repo_id}/browser-chunks")
+    def browser_chunks(repo_id:int):
+        # Bounded existing lexical chunk metadata; no external network call or server-side inference.
+        with closing(store.connect()) as db:
+            db.execute("BEGIN")
+            info=search_api.run(code_search.state,db,repo_id,search_api.run(code_search.snapshot,db,repo_id))
+            if not info['ready']: raise HTTPException(409,"Build the lexical index first.")
+            if info['chunk_count']>256 or info.get('cap_reached'):
+                raise HTTPException(409,"Browser dense search supports up to 256 chunks. Use lexical search for larger repositories.")
+            rows=db.execute("SELECT chunk_no,file_id,path,language,start_line,end_line,symbols,excerpt,truncated,terms,term_count FROM code_search_chunks WHERE repository_id=? ORDER BY chunk_no",(repo_id,)).fetchall()
+            chunks=[]
+            for row in rows:
+                c=dict(row)
+                c['symbols']=json.loads(c['symbols']);c['terms']=json.loads(c['terms']);c['truncated']=bool(c['truncated'])
+                chunks.append(c)
+        return {"repository_id":repo_id,"scanned_at":info['scanned_at'],"built_at":info['built_at'],"chunks":chunks}
 
     @app.post("/api/repositories/upload", status_code=201)
     async def upload_zip(request: Request):
@@ -581,17 +689,17 @@ def create_app(settings: Settings | None = None):
 
     @app.post("/api/repositories/{repo_id}/search-index")
     def build_index(repo_id: int, body: search_api.BuildRequest):
-        if body.with_embeddings: raise HTTPException(403, "Cloud demo supports lexical search only.")
+        if body.with_embeddings: raise HTTPException(403, "Server supports lexical search; build browser embeddings in Code Search.")
         return search_api.run(code_search.build, repo_id, False)
 
     @app.post("/api/repositories/{repo_id}/search")
     def search(repo_id: int, body: search_api.SearchRequest):
-        if body.mode != "lexical": raise HTTPException(403, "Cloud demo supports lexical search only.")
+        if body.mode != "lexical": raise HTTPException(403, "Server supports lexical search; build browser embeddings in Code Search.")
         return search_api.run(code_search.search, repo_id, body.query, "lexical", body.limit, body.language, body.path_prefix)
 
     @app.get("/api/search/embedding-status")
     def embeddings():
-        return {"available":False,"model":"all-minilm","message":"Semantic embeddings are disabled in the free hosted demo."}
+        return {"available":False,"model":"all-minilm","message":"Server embeddings are disabled; optional browser embeddings are available in Code Search."}
 
     @app.get("/api/assistant/status")
     def provider():

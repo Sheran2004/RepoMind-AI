@@ -4,27 +4,27 @@
 
 RepoMind AI turns an indexed source snapshot into an interactive repository workspace. It integrates static dependency graphs, change-impact simulation, review signals, local code retrieval, cited AI answers, and experiments on graph-derived change-risk features. It never executes imported repositories.
 
-RepoMind AI is a B.Tech CSE final-year project demonstration and reproducible research prototype. The ML model was trained on synthetic graph outcomes, not verified production failures. The original full local release is v1.0; the free hosted candidate is v1.3.0.
+RepoMind AI is a B.Tech CSE final-year project demonstration and reproducible research prototype. The ML model was trained on synthetic graph outcomes, not verified production failures. The original full local release is v1.0; the free hosted candidate is v1.4.0.
 
 ## Live cloud demo and local edition
 
 - **Website:** [repomind-ai-46gi.onrender.com](https://repomind-ai-46gi.onrender.com)
-- **Cloud source:** `cloud-ai-beta` (v1.3.0 candidate; the running version is shown in the website header).
+- **Cloud source:** `cloud-ai-beta` (v1.4.0 candidate; the running version is shown in the website header).
 - **Full local release:** `main` (single-user, loopback-only; optional Ollama).
 - Hosted deployment: Docker on Render Free, with Supabase Auth and a private quota ledger for the optional invited Gemini beta. No paid fallback.
 
-| Feature | Full local | Free cloud v1.3.0 |
+| Feature | Full local | Free cloud v1.4.0 |
 |---|---|---|
 | Import public GitHub source | Yes | Yes, small repositories |
 | Import / replace ZIP and refresh GitHub snapshot | Yes | Yes, public-source ZIP only, 3 MiB limit |
 | Architecture, static impact, debt, security, reports | Yes | Yes, bounded static analysis |
 | ML risk and synthetic research | Yes | Yes, synthetic benchmark only |
 | BM25 lexical and evidence-only search | Yes | Yes |
-| Dense semantic / hybrid retrieval | Ollama all-minilm | Not enabled |
+| Dense semantic / hybrid retrieval | Ollama all-minilm | Optional in-browser MiniLM q8; 256 chunks, hybrid uses top 30 BM25 hits |
 | Generated AI answers | Local Ollama, arbitrary indexed repository | Invited Gemini beta, unchanged bundled sample and preset questions only |
 | Prospective observed-outcome registry | Local | Not enabled |
-| Repository persistence | Local SQLite | Temporary 30-minute workspace; optional browser-saved indexed copies and downloadable ZIPs |
-| User accounts | Single-user local | Guests for ordinary features; approved individual accounts for AI beta |
+| Repository persistence | Local SQLite | Temporary 30-minute workspace; optional browser or account-saved indexed copies and downloadable ZIPs |
+| User accounts | Single-user local | Guests for ordinary features; optional confirmed storage accounts; approved individual accounts for AI beta |
 
 ### Using the cloud version
 
@@ -34,15 +34,18 @@ RepoMind AI is a B.Tech CSE final-year project demonstration and reproducible re
 4. Use **Download indexed ZIP** for a portable copy of indexed source files and manifests. It is not a complete original ZIP, database backup or report archive. **Save to browser** optionally retains up to two of these copies in that browser/device. **Saved copies → Restore ZIP** rescans a copy into the current temporary workspace.
 5. Browser-saved copies are unencrypted and not synced with an account. They can be deleted from Saved copies, cleared by browser settings or lost through browser storage eviction. Ending a server workspace does not delete explicitly saved browser copies. Export before expiry if needed.
 
+6. For cross-device saved source, start an empty workspace and open **Cloud account**. Once the operator enables storage, sign in using your own confirmed Supabase account, import source, then select **Save to account**. End the workspace to sign out; restored source is reindexed with a new repository ID. Saved copies persist until deleted, subject to free service retention and account availability. Reports and vectors are not stored in the account.
+7. In **Code Search**, build the lexical index and optionally **Build browser embeddings** (up to 256 chunks). Download the pinned MiniLM model and runtime on demand (about 48 MiB combined before HTTP compression). Embeddings and queries run on-device in a worker; vectors live in this page, not a server vector database. Hybrid fusion combines dense ranks and the top 30 BM25 hits. Larger repositories can still use lexical search.
+
 ### Free cloud limits and Gemini beta
 
 - Maximum 2 active repositories per workspace; 30-minute server session.
 - Archives: 3 MiB compressed, 6 MiB expanded, 400 entries, 2 MiB indexed source, 25,000 source lines. Source is never executed.
-- Guests are isolated by temporary server-side sessions. Server data disappears on expiry, service restart or free-tier spin-down. No permanent cloud repository storage.
-- The optional Gemini beta requires an approved adult professional developer in an eligible free-API region, their own invited Supabase account and explicit consent. Never share the administrator's password. Sign-ups stay closed; allowlisted account IDs are configured on the backend.
+- Guests are isolated by temporary server-side sessions. Temporary server data disappears on expiry, service restart or free-tier spin-down. Explicit saved account copies use the private Supabase database: two copies per account, 3 MiB per copy, 32 copies and 48 MiB raw ZIP bytes total. Free-tier backups and availability are not guaranteed.
+- The optional Gemini beta requires an approved adult professional developer in an eligible free-API region, their own invited Supabase account and explicit consent. Never share the administrator's password. Gemini remains allowlisted by account ID, independent of storage registration. Public storage registration remains disabled until verified email delivery and confirmation are configured.
 - Current application defaults: 3 AI attempts per account per day, 10 shared attempts per day, at least 60 seconds between calls. Attempts include failed provider requests. Reset is midnight Pacific time (13:30 IST during Pacific standard time, 12:30 IST during daylight time). Google provider quotas may be lower or change independently.
 - The Gemini model is `gemini-3.1-flash-lite` in this deployment. Free Gemini may use submitted material to improve its products. The beta sends only the approved unchanged synthetic sample and preset questions; imported ZIP and GitHub code, credentials and account data are not sent to Gemini.
-- All secrets are backend environment variables. See [Phase 13A](PHASE13A_FREE_AI_SETUP.md), [Phase 13B key migration](PHASE13B_KEY_MIGRATION.md), and [Phase 14 cloud upgrade](PHASE14_CLOUD_UPGRADE.md).
+- All secrets are backend environment variables. See [Phase 13A](PHASE13A_FREE_AI_SETUP.md), [Phase 13B key migration](PHASE13B_KEY_MIGRATION.md), [Phase 14 cloud upgrade](PHASE14_CLOUD_UPGRADE.md), and [Phase 15 cloud accounts and semantic search](PHASE15_CLOUD_ACCOUNTS.md).
 - Free hosting is capacity-limited and may sleep or pause; it is not a production SLA. See [Render Free](https://render.com/docs/free) and [Supabase pricing](https://supabase.com/pricing).
 
 ## Modules
@@ -138,13 +141,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_repomind_clo
 & .\backend\venv\Scripts\python.exe .\scripts\phase12_cloud_smoke.py
 ```
 
-For the live service after deploying v1.3.0:
+For the live service after deploying v1.4.0:
 
 ```powershell
 & .\backend\venv\Scripts\python.exe .\scripts\phase12_cloud_smoke.py --base-url "https://repomind-ai-46gi.onrender.com"
 ```
 
-The updated smoke script expects 29 checks on v1.3.0 (23 on v1.2.1), creates only isolated synthetic test workspaces and does not call Gemini. Development verification for v1.3.0: 164 backend unit/API tests, 29 local full-stack smoke checks, lint, local/cloud production builds, and a Chromium upload/save/end/new-session/restore/delete scenario. The deployed candidate still needs a hosted smoke and live invited-answer verification.
+The updated smoke script expects 33 checks on v1.4.0 (29 on v1.3.0, 23 on v1.2.1), creates only isolated synthetic test workspaces and does not call Gemini. Development verification: 174 backend unit/API tests, 33 local full-stack smoke checks, lint, browser inference on the synthetic sample using actual pinned MiniLM artifacts, and local Postgres-compatible migration/role/quota testing. Hosted deployment, real Supabase authentication/storage and normal browser model downloads still require manual verification.
 
 ## Main local API endpoints
 
@@ -177,7 +180,7 @@ Interactive API documentation at http://127.0.0.1:8002/docs when running (defaul
 - Retrieval may miss relevant code. Citation ID validity is not factual support; review against excerpts. Phase 8 small examples included incomplete/incorrect model answers.
 - Synthetic scores are not real failure probabilities. Threshold tuning increases recall at the cost of false positives and does not validate real-world risk. Real research needs separately collected source-group/chronology-disjoint evidence. No real observed metrics are shipped.
 - SQLite stores original source and research metadata. Do not import live secrets or unauthorized private code. Backups and exports must remain private.
-- The full local edition has no authentication or multi-user isolation; use it on localhost only. The separate cloud edition implements bounded, isolated temporary sessions and optional invited beta authentication. Neither edition is a production security certification.
+- The full local edition has no authentication or multi-user isolation; use it on localhost only. The separate cloud edition implements bounded, isolated temporary sessions and optional confirmed storage accounts and separate invited beta authentication. Neither edition is a production security certification.
 
 ## Academic project title
 

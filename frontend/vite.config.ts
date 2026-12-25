@@ -1,11 +1,17 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { copyFileSync, mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 
-// https://vite.dev/config/
 export default defineConfig({
-  devtools: {
-    // Remove this `apply` property to enable devtools for build as well
-    apply: 'serve',
-  },
-  plugins: [react()],
+  devtools: {apply:'serve'},
+  worker: {format:'es'},
+  plugins: [react(),{
+    name:'repomind-browser-onnx-runtime',apply:'build',
+    writeBundle(){
+      if(process.env.VITE_REPOMIND_CLOUD!=='1')return
+      const out=resolve('dist/assets/repomind-ort');mkdirSync(out,{recursive:true})
+      for(const name of ['ort-wasm-simd-threaded.asyncify.mjs','ort-wasm-simd-threaded.asyncify.wasm'])copyFileSync(resolve('node_modules/onnxruntime-web/dist',name),resolve(out,name))
+    }
+  }],
 })
