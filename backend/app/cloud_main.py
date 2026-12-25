@@ -1,5 +1,5 @@
-"""Single-worker, temporary public-repository demo. Never serves the local DB.
-No account persistence, ZIP uploads, remote inference, or source execution.
+"""Single-worker, temporary public-source workspace. Never serves the local DB.
+Only bounded static repository scans; remote AI remains synthetic-sample-only.
 """
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import secrets
 import shutil
 import tempfile
 from time import monotonic
-from urllib.parse import urlsplit
-from zipfile import ZipFile, BadZipFile, LargeZipFile
+from urllib.parse import unquote, urlsplit
+from zipfile import ZipFile, BadZipFile, LargeZipFile, ZIP_STORED
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -31,7 +31,7 @@ from app.services import code_search, github, local_server, ml_risk, rag_assista
 from app.services.scanner import scan_archive
 from app.services import cloud_ai
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 COOKIE = "repomind_guest"
 MAX_BODY = 16 * 1024
 MAX_ARCHIVE = 3 * 1024 * 1024
@@ -160,7 +160,7 @@ def session_info(guest, cfg):
     return {"mode": "temporary_public_demo", "version": VERSION,
             "expires_in_seconds": max(0, int(guest.expires - monotonic())),
             "max_repositories": MAX_REPOS, "max_archive_bytes": MAX_ARCHIVE,
-            "account_persistence": False, "generation_available": False}
+            "account_persistence": False, "generation_available": False, "zip_upload_available": True}
 
 
 class Guard:
@@ -209,7 +209,10 @@ class Guard:
             return await fail(401, "Temporary workspace expired. Start a new workspace.")
         # Bound concurrent API work before reading bodies; no indefinite queue.
         api = path.startswith("/api/") and path != "/api/health"
-        heavy = bool(re.search(r"/(?:architecture|technical-debt|security|workspace-report|impact|ml-risk/predict|search-index|github|demo)$", path))
+        heavy = bool(re.search(r"/(?:architecture|technical-debt|security|workspace-report|impact|ml-risk/predict|search-index|github|demo|upload|replace|refresh|snapshot\.zip)$", path))
+        zip_upload = method == "POST" and bool(re.fullmatch(r"/api/repositories/(?:upload|[^/]+/replace)", path))
+        max_body = MAX_ARCHIVE if zip_upload else MAX_BODY
+        body_limit_message = "ZIP exceeds the 3 MiB cloud limit." if zip_upload else "Request exceeds 16 KiB."
         writing = method in {"POST", "DELETE"}
         if api:
             if self.pool.active >= cfg.max_active or (heavy and self.pool.heavy >= 1):
@@ -227,27 +230,34 @@ class Guard:
         context = store.SCOPED_DB.set(guest.path) if guest is not None else None
         try:
             if writing:
+                if zip_upload:
+                    if req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/zip":
+                        return await fail(415, "Only application/zip archive bodies are accepted.")
+                    if req.headers.get("x-repomind-public-source") != "1":
+                        return await fail(403, "Confirm permission to upload public source without secrets.")
+                    if not self.pool.imports.take(6, 60):
+                        return await fail(429, "Cloud import limit reached. Retry in a minute.")
                 length = req.headers.get("content-length")
                 try:
-                    if length is not None and not 0 <= int(length) <= MAX_BODY:
-                        return await fail(413, "Request exceeds 16 KiB.")
+                    if length is not None and not 0 <= int(length) <= max_body:
+                        return await fail(413, body_limit_message)
                 except ValueError:
                     return await fail(400, "Invalid Content-Length.")
                 data = bytearray()
                 try:
-                    async with asyncio.timeout(8):
+                    async with asyncio.timeout(15 if zip_upload else 8):
                         while True:
                             msg = await receive()
                             if msg["type"] == "http.disconnect": return
                             if msg["type"] != "http.request": continue
                             chunk = msg.get("body", b"")
-                            if len(chunk) + len(data) > MAX_BODY:
-                                return await fail(413, "Request exceeds 16 KiB.")
+                            if len(chunk) + len(data) > max_body:
+                                return await fail(413, body_limit_message)
                             data.extend(chunk)
                             if not msg.get("more_body", False): break
                 except TimeoutError:
                     return await fail(408, "Request body timed out.")
-                if data and req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+                if not zip_upload and data and req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                     return await fail(415, "Only JSON request bodies are accepted.")
                 sent = False
                 async def replay():
@@ -406,8 +416,8 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(403, "Account changed. Sign in again.")
         return await run_in_threadpool(search_api.run, cloud_ai.answer, settings, uid, repo_id, body)
 
-    # Only allowlist read-only analysis and repository-local deletion; never register
-    # existing upload, refresh, generation, model-probe or observed-outcome endpoints.
+    # Only allowlist read-only analysis and repository-local deletion.
+    # Cloud-specific upload/refresh enforce smaller limits than the local routes.
     for r in repositories.router.routes:
         if (r.path == "/api/repositories" and "GET" in r.methods) or (r.path in {
             "/api/repositories/{repo_id}", "/api/repositories/{repo_id}/files",
@@ -479,6 +489,84 @@ def create_app(settings: Settings | None = None):
                 raise HTTPException(400, str(exc)) from None
             return store.save_scan(name, result, "github", url)
         return await run_in_threadpool(import_work)
+
+    async def read_public_zip(request: Request):
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/zip":
+            raise HTTPException(415, "Only application/zip archive bodies are accepted.")
+        if request.headers.get("x-repomind-public-source") != "1":
+            raise HTTPException(403, "Confirm permission to upload public source without secrets.")
+        encoded = request.headers.get("x-repomind-archive-name", "")
+        if not encoded or len(encoded) > 800:
+            raise HTTPException(400, "Provide a ZIP filename.")
+        filename = unquote(encoded).replace("\\", "/").rsplit("/", 1)[-1]
+        if not filename.lower().endswith(".zip"):
+            raise HTTPException(400, "Choose a .zip archive.")
+        name = re.sub(r"[^\w .-]", "_", filename[:-4])[:180].strip() or "Public ZIP"
+        return name, await request.body()
+
+    def scan_public_zip(raw):
+        try:
+            return cloud_scan(raw)
+        except (ValueError, BadZipFile, RuntimeError, NotImplementedError, OSError):
+            raise HTTPException(400, "Invalid ZIP or archive exceeds cloud safety limits.") from None
+
+    @app.get("/api/repositories/{repo_id}/snapshot.zip")
+    def export_snapshot(repo_id: int):
+        # Portable indexed snapshot only. Never exports the workspace DB, tokens,
+        # original excluded files, provider credentials, or research metadata.
+        with closing(store.connect()) as db:
+            db.execute("BEGIN")
+            if not db.execute("SELECT 1 FROM repositories WHERE id=?", (repo_id,)).fetchone():
+                raise HTTPException(404, "Repository not found.")
+            rows = db.execute("SELECT path,content FROM source_files WHERE repository_id=? ORDER BY path", (repo_id,)).fetchall()
+        if not rows:
+            raise HTTPException(409, "No indexed source to export.")
+        out = BytesIO()
+        with ZipFile(out, "w", compression=ZIP_STORED) as archive:
+            for row in rows:
+                archive.writestr(row["path"], row["content"].encode("utf-8"))
+        payload = out.getvalue()
+        if len(payload) > MAX_ARCHIVE:
+            raise HTTPException(413, "Indexed snapshot exceeds the portable ZIP limit.")
+        return Response(payload, media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="repomind-indexed-snapshot.zip"'})
+
+    @app.post("/api/repositories/upload", status_code=201)
+    async def upload_zip(request: Request):
+        name, raw = await read_public_zip(request)
+        def work():
+            ensure_capacity()
+            result = scan_public_zip(raw)
+            return store.save_scan(name, result, "zip")
+        return await run_in_threadpool(work)
+
+    @app.post("/api/repositories/{repo_id}/replace")
+    async def replace_zip(repo_id: int, request: Request):
+        name, raw = await read_public_zip(request)
+        def work():
+            if store.get_repository(repo_id) is None:
+                raise HTTPException(404, "Repository not found.")
+            result = scan_public_zip(raw)
+            return store.save_scan(name, result, "zip", repo_id=repo_id)
+        return await run_in_threadpool(work)
+
+    @app.post("/api/repositories/{repo_id}/refresh")
+    async def refresh_github(repo_id: int):
+        if not pool.imports.take(6, 60):
+            raise HTTPException(429, "Cloud import limit reached. Retry in a minute.")
+        def work():
+            repo = store.get_repository(repo_id)
+            if repo is None:
+                raise HTTPException(404, "Repository not found.")
+            if repo["source_type"] != "github":
+                raise HTTPException(400, "Only GitHub snapshots can be refreshed.")
+            try:
+                raw, name, url = fetch_public(repo["source_url"])
+                result = cloud_scan(raw, strip_root=True)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            return store.save_scan(name, result, "github", url, repo_id)
+        return await run_in_threadpool(work)
 
     @app.post("/api/cloud/demo", status_code=201)
     def load_demo():

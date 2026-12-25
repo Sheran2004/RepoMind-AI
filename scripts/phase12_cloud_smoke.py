@@ -2,6 +2,8 @@
 import argparse
 import json
 import re
+from io import BytesIO
+from zipfile import ZipFile
 import httpx
 
 def main():
@@ -18,7 +20,8 @@ def main():
     with httpx.Client(base_url=base,headers=headers,timeout=60,trust_env=False) as a, httpx.Client(base_url=base,headers=headers,timeout=60,trust_env=False) as b:
         completed=False
         try:
-            check("health",a.get("/api/health").json()["version"] in ("1.1.0","1.2.0","1.2.1"))
+            version=a.get("/api/health").json()["version"]
+            check("health",version in ("1.1.0","1.2.0","1.2.1","1.3.0"))
             if not args.api_only:
                 root=a.get("/")
                 check("frontend",root.status_code==200)
@@ -45,6 +48,20 @@ def main():
             check("semantic_blocked",a.post(path+"/search",json={"query":"service","mode":"hybrid"}).status_code==403)
             check("research",a.get("/api/research/synthetic").status_code==200)
             check("observed_registry_blocked",a.get("/api/research/observed").status_code==404)
+            if version=="1.3.0":
+                zip_headers={**headers,"Content-Type":"application/zip","X-RepoMind-Archive-Name":"synthetic-smoke.zip","X-RepoMind-Public-Source":"1"}
+                archive=BytesIO()
+                with ZipFile(archive,"w") as z:
+                    z.writestr("public_smoke.py","def smoke():\n    return 1\n")
+                check("zip_consent",a.post("/api/repositories/upload",content=archive.getvalue(),headers={**zip_headers,"X-RepoMind-Public-Source":"0"}).status_code==403)
+                uploaded=a.post("/api/repositories/upload",content=archive.getvalue(),headers=zip_headers)
+                check("public_zip_upload",uploaded.status_code==201)
+                zip_path=f"/api/repositories/{uploaded.json()['id']}"
+                check("zip_replace",a.post(zip_path+"/replace",content=archive.getvalue(),headers=zip_headers).status_code==200)
+                snapshot=a.get(zip_path+"/snapshot.zip")
+                check("zip_snapshot_export",snapshot.status_code==200 and snapshot.headers.get("content-type")=="application/zip" and snapshot.content.startswith(b"PK"))
+                check("zip_snapshot_isolation",b.get(zip_path+"/snapshot.zip").status_code==404)
+                check("zip_snapshot_restore",b.post("/api/repositories/upload",content=snapshot.content,headers=zip_headers).status_code==201)
             check("end_a",a.delete("/api/cloud/session").status_code==204)
             check("expired_access_denied",a.get(path).status_code==401)
             completed=True

@@ -99,7 +99,7 @@ class CloudTests(unittest.TestCase):
                           (base+"/assistant/ask",{"question":"service"}),
                           (base+"/assistant/ask",{"question":"service","evidence_only":True,"retrieval_mode":"hybrid"})]:
             self.assertEqual(self.client.post(path,json=data,headers=HEADERS).status_code,403)
-        for path in ("/api/repositories/upload",base+"/refresh",base+"/replace","/api/research/observations"):
+        for path in ("/api/research/observations",):
             self.assertIn(self.client.post(path,json={},headers=HEADERS).status_code,(404,405))
         self.assertEqual(self.client.get("/api/research/observed").status_code,404)
         self.assertFalse(self.client.get("/api/assistant/status").json()["available"])
